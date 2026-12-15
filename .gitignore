@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.log
+
+# Contengono il token personale
+.env
+.env.*
+!.env.example
+.mcp.json
