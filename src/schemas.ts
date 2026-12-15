@@ -4,6 +4,8 @@ import { z } from 'zod';
 
 const Slot = z.enum(['FULL_DAY', 'MORNING', 'AFTERNOON']);
 export type Slot = z.infer<typeof Slot>;
+const Role = z.enum(['USER', 'ADMIN', 'SUPER_ADMIN']);
+export type Role = z.infer<typeof Role>;
 const HalfDay = z.enum(['free', 'booked', 'mine']);
 
 export const Me = z.object({
@@ -11,6 +13,26 @@ export const Me = z.object({
   name: z.string(),
   surname: z.string(),
   defaultLocationId: z.number(),
+  access: z.object({ level: Role, adminOf: z.array(z.number()) }),
+});
+
+/** Utenti visti da chi li gestisce: l'unico schema con i dati personali dei colleghi. */
+export const UserPage = z.object({
+  items: z.array(
+    z.object({
+      id: z.number(),
+      name: z.string(),
+      surname: z.string(),
+      email: z.string(),
+      phone: z.string().nullable(),
+      jobTitle: z.string().nullable(),
+      role: Role,
+      defaultLocationId: z.number(),
+      adminOf: z.array(z.number()),
+    })
+  ),
+  total: z.number(),
+  pages: z.number(),
 });
 
 export const Summary = z.object({
@@ -74,6 +96,7 @@ export const Booking = z.object({
   status: z.enum(['BOOKED', 'CANCELLED', 'CHECKED_IN', 'NO_SHOW']),
   slot: Slot,
   cancellableUntil: z.string(),
+  user: z.object({ id: z.number(), name: z.string(), surname: z.string() }),
   desk: z.object({
     seatNumber: z.number(),
     room: z.object({ name: z.string(), locationId: z.number() }),
@@ -85,6 +108,7 @@ export const BookingPage = z.object({ items: z.array(Booking), total: z.number()
 
 export const Meetings = z.array(
   z.object({
+    id: z.number(),
     date: z.string(),
     start: z.string(),
     end: z.string(),
@@ -94,8 +118,21 @@ export const Meetings = z.array(
   })
 );
 
+export const MeetingBooking = z.object({
+  id: z.number(),
+  roomId: z.number(),
+  date: z.string(),
+  start: z.string(),
+  end: z.string(),
+  title: z.string().nullable(),
+});
+
+/** Risposta 204, senza contenuto. */
+export const Empty = z.undefined();
+
 export const MeetingRooms = z.array(
   z.object({
+    id: z.number(),
     name: z.string(),
     capacity: z.number(),
     screens: z.number(),
@@ -103,11 +140,13 @@ export const MeetingRooms = z.array(
     notice: z.string().nullable(),
     bookings: z.array(
       z.object({
+        id: z.number(),
         start: z.string(),
         end: z.string(),
         title: z.string().nullable(),
         user: z.object({ name: z.string(), surname: z.string() }),
         mine: z.boolean(),
+        canCancel: z.boolean(),
       })
     ),
   })
@@ -121,7 +160,8 @@ export const Stats = z.object({
     bookings: z.number(),
     noShows: z.number(),
     cancelled: z.number(),
-    attendanceRate: z.number(),
+    /** `null` senza check-in né assenze nel periodo. */
+    attendanceRate: z.number().nullable(),
     averageDaysPerWeek: z.number(),
     workingDays: z.number(),
     officeShare: z.number(),

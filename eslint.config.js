@@ -3,8 +3,8 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default [
-  { ignores: ['dist', 'node_modules'] },
-  { files: ['**/*.ts'], languageOptions: { globals: globals.node } },
+  { ignores: ['dist', 'node_modules', 'release'] },
+  { files: ['**/*.{ts,mjs}'], languageOptions: { globals: globals.node } },
   js.configs.recommended,
   ...tseslint.configs.strict,
   ...tseslint.configs.stylistic,

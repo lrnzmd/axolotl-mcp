@@ -9,7 +9,7 @@ export class AxolotlError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   query?: Record<string, string | number>;
   body?: unknown;
 }
@@ -18,7 +18,7 @@ const ErrorBody = z.object({ message: z.string() });
 
 /**
  * Chiamate alle API di Axolotl. Ogni risposta passa da uno schema zod: se il contratto cambia
- * l'errore è chiaro, e i campi non elencati (email, telefono…) si scartano e non arrivano all'AI.
+ * l'errore è chiaro, e i campi non elencati si scartano e non arrivano all'AI.
  */
 export class AxolotlApi {
   constructor(

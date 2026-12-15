@@ -1,0 +1,42 @@
+{
+  "manifest_version": "0.3",
+  "name": "axolotl-mcp",
+  "display_name": "Axolotl",
+  "version": "0.0.0",
+  "description": "Prenota posti e sale in ufficio, guarda chi c'è e le tue presenze, direttamente da Claude.",
+  "author": { "name": "Lorenzo Amodeo" },
+  "repository": { "type": "git", "url": "https://github.com/lrnzmd/axolotl-mcp" },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.mjs"],
+      "env": {
+        "AXOLOTL_TOKEN": "${user_config.token}",
+        "AXOLOTL_URL": "${user_config.url}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "user_config": {
+    "token": {
+      "type": "string",
+      "title": "Token personale",
+      "description": "In Axolotl: Il mio profilo → App collegate → Crea token. Inizia con axl_",
+      "sensitive": true,
+      "required": true
+    },
+    "url": {
+      "type": "string",
+      "title": "Indirizzo di Axolotl",
+      "description": "Deve finire con /api. Lascialo così se Axolotl gira su questo PC.",
+      "default": "http://localhost:3000/api",
+      "required": true
+    }
+  },
+  "compatibility": {
+    "platforms": ["win32", "darwin", "linux"],
+    "runtimes": { "node": ">=20.12" }
+  }
+}

@@ -14,6 +14,7 @@ const ME = {
   email: 'ada@example.com',
   phone: '+390000000',
   defaultLocationId: 9,
+  access: { level: 'USER', adminOf: [] },
 };
 const LOCATIONS = [
   { id: 9, name: 'Milano', city: 'Milano' },
@@ -109,12 +110,17 @@ async function setup(routes: Routes) {
 }
 
 describe('tool', () => {
-  it('elenco: 8 di lettura e 2 di scrittura, dichiarati come tali', async () => {
+  it('elenco: 11 di lettura e 4 di scrittura, dichiarati come tali', async () => {
     const { client } = await setup({});
     const { tools } = await client.listTools();
     const writes = tools.filter((tool) => tool.annotations?.readOnlyHint !== true);
-    expect(tools).toHaveLength(10);
-    expect(writes.map((tool) => tool.name)).toEqual(['prenota_posto', 'annulla_prenotazione']);
+    expect(tools).toHaveLength(15);
+    expect(writes.map((tool) => tool.name)).toEqual([
+      'prenota_posto',
+      'annulla_prenotazione',
+      'prenota_sala',
+      'annulla_sala',
+    ]);
   });
 
   it('profilo: data di oggi a Roma, e niente email o telefono verso l’AI', async () => {
@@ -172,13 +178,22 @@ describe('tool', () => {
 
   it('sale riunioni: capienza e orario; una riunione che finisce quando inizia la mia non blocca', async () => {
     const room = (name: string, capacity: number, start: string, end: string) => ({
+      id: 1,
       name,
       capacity,
       screens: 1,
       equipment: [],
       notice: null,
       bookings: [
-        { start, end, title: 'Riunione', user: { name: 'Zeno', surname: 'Blu' }, mine: false },
+        {
+          id: 1,
+          start,
+          end,
+          title: 'Riunione',
+          user: { name: 'Zeno', surname: 'Blu' },
+          mine: false,
+          canCancel: false,
+        },
       ],
     });
     const { call } = await setup({
@@ -234,7 +249,28 @@ describe('tool', () => {
     });
   });
 
-  it('annulla: solo una prenotazione propria di quel giorno', async () => {
+  it('annulla il posto di un altro: solo confermando di chi è', async () => {
+    const other = { ...BOOKING, user: { id: 8, name: 'Zeno', surname: 'Blu' } };
+    const { call, requests } = await setup({
+      'GET /bookings': { items: [other], total: 1 },
+      'PATCH /bookings/77/status': { ...other, status: 'NO_SHOW' },
+    });
+    const args = { prenotazioneId: 77, giorno: '2026-12-17' };
+    expect(await call('annulla_prenotazione', args)).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('Zeno Blu'),
+    });
+    expect(requests().some((r) => r.method === 'PATCH')).toBe(false);
+
+    const { data } = await call('annulla_prenotazione', { ...args, diUnAltro: true });
+    expect(data).toMatchObject({
+      prenotataDa: 'Zeno Blu',
+      stato: 'assenza',
+      esito: expect.stringContaining('assenza'),
+    });
+  });
+
+  it('annulla: solo una prenotazione visibile di quel giorno', async () => {
     const { call, requests } = await setup({
       'GET /bookings': { items: [BOOKING], total: 1 },
       'PATCH /bookings/77/status': { ...BOOKING, status: 'CANCELLED' },
@@ -253,6 +289,183 @@ describe('tool', () => {
       .callTool({ name: 'prenota_posto', arguments: { postoId: 1, giorno: 'domani' } })
       .catch(() => undefined);
     expect(requests()).toHaveLength(0);
+  });
+});
+
+describe('prenotazioni delle sale', () => {
+  const MEETING = { id: 31, date: '2026-12-17', start: '15:00', end: '16:00', title: null };
+  const MINE = { ...MEETING, room: 'Sala Blu', location: 'Palermo' };
+  const roomWith = (canCancel: boolean) => [
+    {
+      id: 4,
+      name: 'Sala Blu',
+      capacity: 6,
+      screens: 1,
+      equipment: [],
+      notice: null,
+      bookings: [{ ...MEETING, user: { name: 'Zeno', surname: 'Blu' }, mine: false, canCancel }],
+    },
+  ];
+  const DELETE = 'DELETE /meeting-rooms/bookings/31';
+  const deleted = () => ({ [DELETE]: new Response(null, { status: 204 }) });
+  const args = { prenotazioneSalaId: 31, giorno: '2026-12-17' };
+
+  it('prenota: manda sala, giorno e orario', async () => {
+    const { call, requests } = await setup({
+      'POST /meeting-rooms/bookings': { ...MEETING, roomId: 4 },
+    });
+    const { data } = await call('prenota_sala', {
+      salaId: 4,
+      giorno: '2026-12-17',
+      dalle: '15:00',
+      alle: '16:00',
+    });
+    expect(data).toMatchObject({ esito: 'Sala prenotata', prenotazioneSalaId: 31 });
+    expect(JSON.parse(requests()[0]?.init?.body as string)).toEqual({
+      roomId: 4,
+      date: '2026-12-17',
+      start: '15:00',
+      end: '16:00',
+    });
+  });
+
+  it('annulla la propria, anche in una sala che non compare più', async () => {
+    const { call } = await setup({
+      'GET /users/5/meetings': [MINE],
+      'GET /meeting-rooms': [],
+      ...deleted(),
+    });
+    const { data } = await call('annulla_sala', args);
+    expect(data).toMatchObject({ sala: 'Sala Blu', sede: 'Palermo', prenotataDa: 'te' });
+  });
+
+  it('quella di un altro: un amministratore la annulla solo confermando di chi è', async () => {
+    const { call, requests } = await setup({
+      'GET /users/5/meetings': [],
+      'GET /meeting-rooms': roomWith(true),
+      ...deleted(),
+    });
+    expect(await call('annulla_sala', args)).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('Zeno Blu'),
+    });
+    expect(requests().some((r) => r.method === 'DELETE')).toBe(false);
+
+    const { data } = await call('annulla_sala', { ...args, diUnAltro: true });
+    expect(data).toMatchObject({ prenotataDa: 'Zeno Blu' });
+    expect(requests().filter((r) => r.method === 'DELETE')).toHaveLength(1);
+  });
+
+  it.each([
+    ['di un altro senza permessi', roomWith(false), 'può annullarla solo'],
+    ['inesistente', [], 'non trovata'],
+  ])('non annulla: %s', async (_name, rooms, message) => {
+    const { call, requests } = await setup({
+      'GET /users/5/meetings': [],
+      'GET /meeting-rooms': rooms,
+      ...deleted(),
+    });
+    const result = await call('annulla_sala', { ...args, diUnAltro: true });
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining(message) });
+    expect(requests().some((r) => r.method === 'DELETE')).toBe(false);
+  });
+});
+
+describe('amministratori', () => {
+  const FORBIDDEN = 'Non puoi accedere ai dati di un altro utente';
+  const forbidden = () => Response.json({ message: FORBIDDEN }, { status: 403 });
+  const ZENO = {
+    id: 8,
+    name: 'Zeno',
+    surname: 'Blu',
+    email: 'zeno@example.com',
+    gmail: 'zeno.privato@example.com',
+    phone: '+391111111',
+    jobTitle: 'Dev',
+    role: 'ADMIN',
+    defaultLocationId: 9,
+    adminOf: [10],
+  };
+  const STATS = {
+    from: '2026-12-01',
+    to: '2026-12-16',
+    totals: {
+      daysInOffice: 0,
+      bookings: 0,
+      noShows: 0,
+      cancelled: 0,
+      attendanceRate: null,
+      averageDaysPerWeek: 0,
+      workingDays: 11,
+      officeShare: 0,
+    },
+    streaks: { longest: 0 },
+    monthly: [],
+  };
+
+  it('cerca utenti: filtri e pagina al server, contatti nella risposta', async () => {
+    const { call, requests } = await setup({
+      'GET /users': { items: [ZENO], total: 21, pages: 2, overall: 40 },
+    });
+    const { data, text } = await call('cerca_utenti', {
+      testo: 'zeno',
+      sedeId: 9,
+      ruolo: 'admin',
+      pagina: 2,
+    });
+    expect(data).toMatchObject({ trovati: 21, pagina: 2, pagine: 2 });
+    expect(data.utenti).toEqual([
+      {
+        utenteId: 8,
+        nome: 'Zeno Blu',
+        email: ZENO.email,
+        telefono: ZENO.phone,
+        qualifica: 'Dev',
+        ruolo: 'admin di sede',
+        sede: 'Milano',
+        amministra: ['Palermo'],
+      },
+    ]);
+    expect(text).not.toContain(ZENO.gmail);
+    const request = requests().find((r) => r.url.pathname === '/api/users');
+    expect(Object.fromEntries(request?.url.searchParams ?? [])).toEqual({
+      skip: '20',
+      take: '20',
+      search: 'zeno',
+      locationId: '9',
+      role: 'ADMIN',
+    });
+  });
+
+  it('prenotazioni di un utente: chiede quelle del suo id', async () => {
+    const { call, requests } = await setup({
+      'GET /bookings': { items: [BOOKING], total: 1 },
+      'GET /users/8/meetings': [],
+    });
+    const { data } = await call('prenotazioni_utente', { utenteId: 8 });
+    expect(data.posti).toHaveLength(1);
+    const bookings = requests().find((r) => r.url.pathname === '/api/bookings');
+    expect(bookings?.url.searchParams.get('userId')).toBe('8');
+  });
+
+  it('utente normale: rifiuto del server, mai le proprie prenotazioni al posto di quelle altrui', async () => {
+    const { call } = await setup({
+      // Il server ignora userId per chi non gestisce sedi: risponde con le proprie
+      'GET /bookings': { items: [BOOKING], total: 1 },
+      'GET /users/8/meetings': forbidden(),
+      'GET /users': forbidden(),
+      'GET /users/8/stats': forbidden(),
+    });
+    const refused = { isError: true, text: FORBIDDEN };
+    expect(await call('prenotazioni_utente', { utenteId: 8 })).toMatchObject(refused);
+    expect(await call('cerca_utenti')).toMatchObject(refused);
+    expect(await call('statistiche_utente', { utenteId: 8 })).toMatchObject(refused);
+  });
+
+  it('statistiche di un utente senza presenze', async () => {
+    const { call } = await setup({ 'GET /users/8/stats': STATS });
+    const { data } = await call('statistiche_utente', { utenteId: 8, mesi: 3 });
+    expect(data).toMatchObject({ giorniInSede: 0, presenzaSulPrenotato: null });
   });
 });
 
